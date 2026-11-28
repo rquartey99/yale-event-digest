@@ -8,12 +8,13 @@ Run with:
     python digest.py            normal run: print, email, and remember what was sent
     python digest.py --preview  write digest_preview.html instead of emailing;
                                 doesn't mark anything as seen
-    python digest.py --test     email a [TEST] digest of a few sample events;
+    python digest.py --test     email a [TEST] digest of each calendar's next few events;
                                 doesn't mark anything as seen
 """
 
 import sys
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 
 from emailer import format_html, format_text, send_email, subject_line
@@ -22,6 +23,7 @@ from rank import rank_events
 from seen_store import find_new, has_source, load_seen, mark_seen, save_seen
 
 PREVIEW_FILE = Path(__file__).parent / "digest_preview.html"
+TEST_SAMPLE = 8  # upcoming events per calendar in a --test email
 
 
 def main():
@@ -43,7 +45,9 @@ def main():
         all_events.extend(events)
 
         if test:
-            new_events.extend(events[:3])
+            # Sample: this calendar's next few upcoming events
+            upcoming = sorted((e for e in events if e["start"] >= datetime.now()), key=lambda e: e["start"])
+            new_events.extend(upcoming[:TEST_SAMPLE])
         elif not has_source(seen, source["key"]) and source.get("first_run") == "silent":
             # First time seeing this calendar: record what's there without emailing it
             print(f"First run for {source['name']}: recorded {len(events)} existing events silently.")
