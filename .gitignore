@@ -1,0 +1,5 @@
+# Local-only files
+__pycache__/
+*.tmp
+digest_log.txt
+digest_preview.html

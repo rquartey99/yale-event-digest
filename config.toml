@@ -1,0 +1,24 @@
+# Which event calendars to check. Both are CampusGroups sites with public RSS feeds.
+#
+#   enabled            true/false: check this calendar or not
+#   first_run          "all"    = the first time, email every event currently listed
+#                      "silent" = the first time, quietly record what's listed and
+#                                 only email events posted after that
+#   skip_off_audience  true = leave out events Claude judges are only for people you're
+#                      not (e.g. undergrads, or a program you're not in). See profile.md.
+
+[[sources]]
+key = "som"
+name = "Yale SOM"
+url = "https://groups.som.yale.edu/rss_events"
+enabled = true
+first_run = "all"
+skip_off_audience = false
+
+[[sources]]
+key = "yc"
+name = "YaleConnect"
+url = "https://yaleconnect.yale.edu/rss_events"
+enabled = true
+first_run = "silent"
+skip_off_audience = true

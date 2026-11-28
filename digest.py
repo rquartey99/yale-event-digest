@@ -1,0 +1,110 @@
+"""Main script: ties the pipeline steps together.
+
+    Fetch -> Extract -> Deduplicate -> Rank -> Email
+
+Calendars are listed in config.toml; interests are in profile.md.
+
+Run with:
+    python digest.py            normal run: print, email, and remember what was sent
+    python digest.py --preview  write digest_preview.html instead of emailing;
+                                doesn't mark anything as seen
+    python digest.py --test     email a [TEST] digest of a few sample events;
+                                doesn't mark anything as seen
+"""
+
+import sys
+import webbrowser
+from pathlib import Path
+
+from emailer import format_html, format_text, send_email, subject_line
+from fetch_events import fetch_feed, load_sources, parse_events
+from rank import rank_events
+from seen_store import find_new, has_source, load_seen, mark_seen, save_seen
+
+PREVIEW_FILE = Path(__file__).parent / "digest_preview.html"
+
+
+def main():
+    preview = "--preview" in sys.argv
+    test = "--test" in sys.argv
+    sources = {s["key"]: s for s in load_sources()}
+    seen = load_seen()
+
+    # Steps 1-3: fetch, extract and deduplicate each calendar
+    all_events, new_events, notes = [], [], []
+    for source in sources.values():
+        try:
+            events = parse_events(fetch_feed(source["url"]), source)
+        except Exception as err:
+            # One calendar being down shouldn't stop the others
+            print(f"(Couldn't read {source['name']}: {err})")
+            notes.append(f"{source['name']} couldn't be checked today.")
+            continue
+        all_events.extend(events)
+
+        if test:
+            new_events.extend(events[:3])
+        elif not has_source(seen, source["key"]) and source.get("first_run") == "silent":
+            # First time seeing this calendar: record what's there without emailing it
+            print(f"First run for {source['name']}: recorded {len(events)} existing events silently.")
+        else:
+            new_events.extend(find_new(events, seen))
+
+    if not new_events:
+        print(f"No new events (checked {len(all_events)}). No email sent.")
+        if not preview:
+            save_seen(mark_seen(all_events, seen))
+        return
+
+    # Step 4: rank by interest. Highest score first, soonest first among ties.
+    # If ranking fails, fall back to date order.
+    try:
+        rank_events(new_events)
+        ranked = True
+    except Exception as err:
+        print(f"(Ranking unavailable: {err}. Showing events by date instead.)\n")
+        ranked = False
+
+    if ranked:
+        # Leave out events meant for other audiences, on calendars that allow it
+        skipped = [e for e in new_events
+                   if e["off_audience"] and sources[e["source_key"]].get("skip_off_audience")]
+        if skipped:
+            for name in sorted({e["source"] for e in skipped}):
+                n = sum(e["source"] == name for e in skipped)
+                notes.append(f"Left out {n} {name} event(s) meant for other audiences (undergrads, other programs).")
+            new_events = [e for e in new_events if e not in skipped]
+        new_events.sort(key=lambda e: (-e["score"], e["start"]))
+    else:
+        new_events.sort(key=lambda e: e["start"])
+
+    if not new_events:
+        print("\n".join(notes) or "Nothing to send.")
+        print("No email sent.")
+        if not preview:
+            save_seen(mark_seen(all_events, seen))
+        return
+
+    text_body = format_text(new_events, ranked, len(all_events), notes)
+    html_body = format_html(new_events, ranked, len(all_events), notes)
+    subject = subject_line(new_events, ranked)
+    print(text_body)
+
+    # Step 5: deliver
+    if preview:
+        PREVIEW_FILE.write_text(html_body, encoding="utf-8")
+        print(f"Preview written to {PREVIEW_FILE.name} (nothing emailed or marked seen).")
+        webbrowser.open(PREVIEW_FILE.as_uri())
+        return
+
+    send_email(("[TEST] " if test else "") + subject, text_body, html_body)
+    print("Email sent.")
+
+    # Only save after the email went out, so a failed send
+    # doesn't mark events as "seen" before you've been told about them.
+    if not test:
+        save_seen(mark_seen(all_events, seen))
+
+
+if __name__ == "__main__":
+    main()
