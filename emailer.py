@@ -27,7 +27,7 @@ def _location(e):
     return e["location"].strip(" -") or "TBD"
 
 
-def format_text(events, ranked, total, notes=()):
+def format_text(events, ranked, total, notes=(), skipped=()):
     """Plain-text digest, used for the terminal and as the email fallback."""
     lines = [f"{len(events)} new event(s) out of {total}:", ""]
     for e in events:
@@ -42,6 +42,12 @@ def format_text(events, ranked, total, notes=()):
         if e["food"]:
             lines.append("    Food provided")
         lines.append(f"    {e['link']}")
+        lines.append("")
+    if skipped:
+        lines.append(f"Left out {len(skipped)} event(s) meant for other audiences:")
+        for e in skipped:
+            lines.append(f"  - {e['title']} ({e['source']}, {e['group']}): {e['reason']}")
+            lines.append(f"    {e['link']}")
         lines.append("")
     lines.extend(notes)
     return "\n".join(lines)
@@ -76,7 +82,22 @@ def _event_html(e, ranked):
     return "\n".join(parts)
 
 
-def format_html(events, ranked, total, notes=()):
+def _skipped_html(skipped):
+    esc = html.escape
+    items = "\n".join(
+        f'<li style="margin-bottom:4px;"><a href="{esc(e["link"])}" style="color:#555;">{esc(e["title"])}</a>'
+        f' &middot; {esc(e["source"])}, {esc(e["group"])}'
+        f'<br><span style="font-style:italic;">{esc(e["reason"])}</span></li>'
+        for e in skipped
+    )
+    return (
+        '<div style="color:#777;font-size:12px;margin-top:20px;padding-top:8px;border-top:1px solid #e5e5e5;">'
+        f'<div style="font-weight:600;margin-bottom:4px;">Left out {len(skipped)} event(s) meant for other audiences</div>'
+        f'<ul style="margin:0;padding-left:18px;">{items}</ul></div>'
+    )
+
+
+def format_html(events, ranked, total, notes=(), skipped=()):
     """HTML version of the digest, grouped into score sections when ranked."""
     body = [
         '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:640px;color:#222;">',
@@ -92,6 +113,8 @@ def format_html(events, ranked, total, notes=()):
     else:
         body.append('<div style="color:#a33;">Ranking was unavailable today; events are listed by date.</div>')
         body.extend(_event_html(e, ranked) for e in events)
+    if skipped:
+        body.append(_skipped_html(skipped))
     for note in notes:
         body.append(f'<div style="color:#777;font-size:12px;margin-top:12px;">{html.escape(note)}</div>')
     body.append("</div>")

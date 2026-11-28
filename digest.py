@@ -69,28 +69,29 @@ def main():
         print(f"(Ranking unavailable: {err}. Showing events by date instead.)\n")
         ranked = False
 
+    skipped = []
     if ranked:
-        # Leave out events meant for other audiences, on calendars that allow it
+        # Leave out events meant for other audiences, on calendars that allow it.
+        # They're still listed (titles only) at the bottom of the email.
         skipped = [e for e in new_events
                    if e["off_audience"] and sources[e["source_key"]].get("skip_off_audience")]
-        if skipped:
-            for name in sorted({e["source"] for e in skipped}):
-                n = sum(e["source"] == name for e in skipped)
-                notes.append(f"Left out {n} {name} event(s) meant for other audiences (undergrads, other programs).")
-            new_events = [e for e in new_events if e not in skipped]
+        new_events = [e for e in new_events if e not in skipped]
         new_events.sort(key=lambda e: (-e["score"], e["start"]))
+        skipped.sort(key=lambda e: e["start"])
     else:
         new_events.sort(key=lambda e: e["start"])
 
     if not new_events:
-        print("\n".join(notes) or "Nothing to send.")
+        # Don't send an email that's only a list of left-out events
+        print(f"Only left-out events today ({len(skipped)}): "
+              + "; ".join(e["title"] for e in skipped) if skipped else "Nothing to send.")
         print("No email sent.")
         if not preview:
             save_seen(mark_seen(all_events, seen))
         return
 
-    text_body = format_text(new_events, ranked, len(all_events), notes)
-    html_body = format_html(new_events, ranked, len(all_events), notes)
+    text_body = format_text(new_events, ranked, len(all_events), notes, skipped)
+    html_body = format_html(new_events, ranked, len(all_events), notes, skipped)
     subject = subject_line(new_events, ranked)
     print(text_body)
 
