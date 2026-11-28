@@ -1,5 +1,11 @@
 """Step 5: Format the digest and send it by email through Gmail.
 
+The HTML email is laid out as an agenda:
+    Don't miss     top picks (score 8+) at a glance
+    Day by day     events scoring 5+, grouped by date, with times down the side
+    Everything else  lower scores (1-4), one line each with a short blurb
+    Left out       events meant for other audiences (titles only)
+
 Settings come from environment variables (never stored in this folder):
     DIGEST_FROM          the Gmail address that sends the digest
     DIGEST_TO            where the digest goes (e.g. your school email)
@@ -15,17 +21,80 @@ from email.message import EmailMessage
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465  # SSL
 
-# Score bands for grouping the email into sections
-SECTIONS = [
-    ("Top picks", 8, 10),
-    ("Worth a look", 5, 7),
-    ("Everything else", 1, 4),
-]
+TOP_SCORE = 8     # "Don't miss" box
+AGENDA_SCORE = 5  # day-by-day agenda; below this goes to "Everything else"
+
+FONT = "font-family:Segoe UI,Helvetica,Arial,sans-serif;"
+NAVY = "#00356b"
+GREEN = "#1b7f3b"
+GRAY = "#8a8a8a"
+
+esc = html.escape
 
 
-def _location(e):
-    return e["location"].strip(" -") or "TBD"
+# ---------- small formatting helpers ----------
 
+def _has_date(e):
+    return e["start"].year < 9999  # unparseable dates are stored as datetime.max
+
+
+def _nice_day(e, long=False):
+    """'Tue, Dec 1' (or 'Tuesday, December 1' when long)."""
+    if not _has_date(e):
+        return "Date TBD"
+    fmt = "%A, %B " if long else "%a, %b "
+    return e["start"].strftime(fmt) + str(e["start"].day)
+
+
+def _nice_time(e):
+    t = e["time"].lower()
+    return "All day" if t in ("", "12:00am") else t
+
+
+def _short_location(e):
+    """Trim full street addresses down to the useful part."""
+    loc = e["location"].strip(" -")
+    if not loc:
+        return "Location TBD"
+    if loc.lower().startswith("private location"):
+        return "Location on RSVP page"
+    loc = loc.split(", New Haven")[0]
+    loc = loc.replace("165 Whitney Avenue", "Evans Hall").replace("165 Whitney Ave.", "Evans Hall")
+    return loc if len(loc) <= 42 else loc[:40].rsplit(" ", 1)[0] + "..."
+
+
+def _calendar_label(e):
+    return "SOM" if e["source_key"] == "som" else e["source"]
+
+
+def _summary(e):
+    return e.get("summary") or e["description"]
+
+
+def _score_pill(score):
+    color = GREEN if score >= TOP_SCORE else NAVY if score >= AGENDA_SCORE else GRAY
+    return (f'<span style="display:inline-block;padding:1px 7px;border-radius:9px;background:{color};'
+            f'color:#fff;font-size:12px;font-weight:600;">{score}</span>')
+
+
+def _calendar_badge(e):
+    bg, fg = ("#e6eef7", NAVY) if e["source_key"] == "som" else ("#e3f4f1", "#11695c")
+    return (f'<span style="display:inline-block;padding:0 6px;border-radius:4px;background:{bg};color:{fg};'
+            f'font-size:11px;font-weight:600;">{esc(_calendar_label(e))}</span>')
+
+
+def _food(e):
+    return ' &nbsp;<span style="color:#2e7d32;font-size:12px;">&#127869; Food</span>' if e["food"] else ""
+
+
+def _section_title(name, count=None):
+    suffix = f" ({count})" if count is not None else ""
+    return (f'<div style="margin:22px 0 6px;font-size:13px;font-weight:700;letter-spacing:.06em;'
+            f'text-transform:uppercase;color:{NAVY};border-bottom:2px solid {NAVY};padding-bottom:3px;">'
+            f'{esc(name)}{suffix}</div>')
+
+
+# ---------- plain text (terminal + email fallback) ----------
 
 def format_text(events, ranked, total, notes=(), skipped=()):
     """Plain-text digest, used for the terminal and as the email fallback."""
@@ -33,10 +102,9 @@ def format_text(events, ranked, total, notes=(), skipped=()):
     for e in events:
         score = f"[{e['score']}/10] " if ranked else ""
         lines.append(f"- {score}{e['title']}")
-        lines.append(f"    {e['source']} | {e['date']} {e['time']} | {e['group']} @ {_location(e)}")
-        summary = e.get("summary") or e["description"]
-        if summary:
-            lines.append(f"    {summary}")
+        lines.append(f"    {_calendar_label(e)} | {_nice_day(e)} {_nice_time(e)} | {e['group']} @ {_short_location(e)}")
+        if _summary(e):
+            lines.append(f"    {_summary(e)}")
         if ranked:
             lines.append(f"    Why: {e['reason']}")
         if e["food"]:
@@ -53,73 +121,110 @@ def format_text(events, ranked, total, notes=(), skipped=()):
     return "\n".join(lines)
 
 
-def _event_html(e, ranked):
-    esc = html.escape
-    summary = e.get("summary") or e["description"]
-    badge = (
-        f'<span style="display:inline-block;min-width:38px;padding:2px 6px;margin-right:8px;'
-        f'border-radius:10px;background:#00356b;color:#fff;font-size:12px;text-align:center;">'
-        f'{e["score"]}/10</span>'
-        if ranked else ""
-    )
-    parts = [
-        '<div style="padding:12px 0;border-bottom:1px solid #e5e5e5;">',
-        f'<div style="font-size:16px;font-weight:600;">{badge}'
-        f'<a href="{esc(e["link"])}" style="color:#00356b;text-decoration:none;">{esc(e["title"])}</a></div>',
-        f'<div style="color:#555;font-size:13px;margin-top:4px;">'
-        f'<span style="padding:1px 5px;border:1px solid #bbb;border-radius:4px;font-size:11px;">{esc(e["source"])}</span> '
-        f'{esc(e["date"])} {esc(e["time"])} &middot; '
-        f'{esc(e["group"])} &middot; {esc(_location(e))}</div>',
-    ]
-    if summary:
-        parts.append(f'<div style="font-size:14px;margin-top:6px;">{esc(summary)}</div>')
-    if ranked:
-        parts.append(f'<div style="color:#666;font-size:13px;font-style:italic;margin-top:4px;">Why: {esc(e["reason"])}</div>')
-    if e["food"]:
-        parts.append('<div style="color:#2e7d32;font-size:13px;margin-top:4px;">Food provided</div>')
-    parts.append(f'<div style="margin-top:6px;"><a href="{esc(e["link"])}" style="font-size:13px;">RSVP &rarr;</a></div>')
-    parts.append("</div>")
-    return "\n".join(parts)
+# ---------- HTML sections ----------
+
+def _dont_miss_box(top):
+    rows = "".join(
+        f'<tr><td style="padding:3px 10px 3px 0;color:#555;font-size:13px;white-space:nowrap;vertical-align:top;">{_nice_day(e)}</td>'
+        f'<td style="padding:3px 0;font-size:13px;"><a href="{esc(e["link"])}" style="color:{NAVY};font-weight:600;'
+        f'text-decoration:none;">{esc(e["title"])}</a></td></tr>'
+        for e in sorted(top, key=lambda e: e["start"]))
+    return (f'<div style="background:#f3f7fb;border-left:4px solid {GREEN};padding:10px 14px;margin-bottom:6px;">'
+            f'<div style="font-weight:700;font-size:13px;margin-bottom:4px;color:{GREEN};">DON\'T MISS</div>'
+            f'<table cellpadding="0" cellspacing="0">{rows}</table></div>')
 
 
-def _skipped_html(skipped):
-    esc = html.escape
-    items = "\n".join(
-        f'<li style="margin-bottom:4px;"><a href="{esc(e["link"])}" style="color:#555;">{esc(e["title"])}</a>'
-        f' &middot; {esc(e["source"])}, {esc(e["group"])}'
-        f'<br><span style="font-style:italic;">{esc(e["reason"])}</span></li>'
-        for e in skipped
-    )
+def _agenda_row(e, ranked):
+    pill = _score_pill(e["score"]) + " &nbsp;" if ranked else ""
+    why = (f'<div style="color:#888;font-size:12px;margin-top:3px;">&#8627; {esc(e["reason"])}</div>'
+           if ranked else "")
+    summary = (f'<div style="font-size:13px;margin-top:5px;line-height:1.4;">{esc(_summary(e))}</div>'
+               if _summary(e) else "")
     return (
-        '<div style="color:#777;font-size:12px;margin-top:20px;padding-top:8px;border-top:1px solid #e5e5e5;">'
-        f'<div style="font-weight:600;margin-bottom:4px;">Left out {len(skipped)} event(s) meant for other audiences</div>'
-        f'<ul style="margin:0;padding-left:18px;">{items}</ul></div>'
-    )
+        f'<table cellpadding="0" cellspacing="0" style="width:100%;border-bottom:1px solid #eee;"><tr>'
+        f'<td style="width:70px;vertical-align:top;padding:10px 8px 10px 0;color:#555;font-size:13px;'
+        f'font-weight:600;">{_nice_time(e)}</td>'
+        f'<td style="vertical-align:top;padding:10px 0;">'
+        f'<div style="font-size:15px;font-weight:600;line-height:1.3;">{pill}'
+        f'<a href="{esc(e["link"])}" style="color:{NAVY};text-decoration:none;">{esc(e["title"])}</a></div>'
+        f'<div style="color:#666;font-size:12px;margin-top:3px;">{_calendar_badge(e)} &nbsp;'
+        f'{esc(e["group"])} &middot; {esc(_short_location(e))}{_food(e)}</div>'
+        f'{summary}{why}'
+        f'</td></tr></table>')
+
+
+def _agenda(events, ranked):
+    """Events grouped under day headings, soonest first."""
+    out, day = [], None
+    events = sorted(events, key=lambda e: e["start"])
+    for e in events:
+        d = _nice_day(e, long=True)
+        if d != day:
+            out.append(_section_title(d, sum(_nice_day(x, long=True) == d for x in events)))
+            day = d
+        out.append(_agenda_row(e, ranked))
+    return out
+
+
+def _everything_else(events):
+    """Lower scores: one line each plus a short blurb."""
+    rows = []
+    for e in sorted(events, key=lambda e: (-e["score"], e["start"])):
+        blurb = (f'<div style="color:#777;font-size:12px;margin:2px 0 0 30px;line-height:1.35;">{esc(_summary(e))}</div>'
+                 if _summary(e) else "")
+        rows.append(
+            f'<div style="padding:6px 0;border-bottom:1px solid #f0f0f0;font-size:13px;">'
+            f'{_score_pill(e["score"])} &nbsp;<a href="{esc(e["link"])}" style="color:#333;text-decoration:none;'
+            f'font-weight:600;">{esc(e["title"])}</a>'
+            f' <span style="color:#888;">&middot; {_nice_day(e)} &middot; {esc(_calendar_label(e))}</span>{_food(e)}'
+            f'{blurb}</div>')
+    return [_section_title("Everything else", len(events))] + rows
+
+
+def _left_out(skipped):
+    items = "".join(
+        f'<li style="margin-bottom:3px;"><a href="{esc(e["link"])}" style="color:#777;">{esc(e["title"])}</a>'
+        f' &middot; {esc(e["source"])}, {esc(e["group"])} &mdash; <i>{esc(e["reason"])}</i></li>'
+        for e in sorted(skipped, key=lambda e: e["start"]))
+    return (f'<div style="margin-top:22px;padding-top:8px;border-top:1px solid #e5e5e5;color:#888;font-size:12px;">'
+            f'<b>Left out {len(skipped)} event(s) meant for other audiences</b>'
+            f'<ul style="margin:4px 0 0;padding-left:18px;">{items}</ul></div>')
 
 
 def format_html(events, ranked, total, notes=(), skipped=()):
-    """HTML version of the digest, grouped into score sections when ranked."""
-    body = [
-        '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:640px;color:#222;">',
-        f'<h2 style="color:#00356b;margin-bottom:4px;">Yale Event Digest &middot; {date.today():%b %d, %Y}</h2>',
-        f'<div style="color:#555;margin-bottom:12px;">{len(events)} new event(s) out of {total} on the calendar.</div>',
-    ]
+    """HTML version of the digest, laid out as an agenda."""
     if ranked:
-        for name, low, high in SECTIONS:
-            group = [e for e in events if low <= e["score"] <= high]
-            if group:
-                body.append(f'<h3 style="margin:20px 0 0;border-bottom:2px solid #00356b;">{name} ({len(group)})</h3>')
-                body.extend(_event_html(e, ranked) for e in group)
+        top = [e for e in events if e["score"] >= TOP_SCORE]
+        agenda = [e for e in events if e["score"] >= AGENDA_SCORE]
+        rest = [e for e in events if e["score"] < AGENDA_SCORE]
+        counts = (f"{len(top)} top pick(s) &middot; {len(agenda) - len(top)} worth a look "
+                  f"&middot; {len(rest)} more")
     else:
-        body.append('<div style="color:#a33;">Ranking was unavailable today; events are listed by date.</div>')
-        body.extend(_event_html(e, ranked) for e in events)
+        top, agenda, rest = [], events, []
+        counts = f"{len(events)} new event(s)"
+
+    body = [
+        f'<div style="{FONT}max-width:620px;color:#222;">',
+        f'<div style="font-size:22px;font-weight:700;color:{NAVY};">Yale Event Digest</div>',
+        f'<div style="color:#666;font-size:13px;margin:2px 0 14px;">{date.today():%a, %b} {date.today().day}, '
+        f'{date.today():%Y} &middot; {counts} &middot; {total} on the calendars</div>',
+    ]
+    if not ranked:
+        body.append('<div style="color:#a33;font-size:13px;">Ranking was unavailable today; events are listed by date.</div>')
+    if top:
+        body.append(_dont_miss_box(top))
+    body.extend(_agenda(agenda, ranked))
+    if rest:
+        body.extend(_everything_else(rest))
     if skipped:
-        body.append(_skipped_html(skipped))
+        body.append(_left_out(skipped))
     for note in notes:
-        body.append(f'<div style="color:#777;font-size:12px;margin-top:12px;">{html.escape(note)}</div>')
+        body.append(f'<div style="color:#777;font-size:12px;margin-top:12px;">{esc(note)}</div>')
     body.append("</div>")
     return "\n".join(body)
 
+
+# ---------- sending ----------
 
 def subject_line(events, ranked):
     top = events[0]["title"] if events else ""
