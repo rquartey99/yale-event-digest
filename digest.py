@@ -10,11 +10,12 @@ Run with:
                                 doesn't mark anything as seen
     python digest.py --test     email a [TEST] digest of each calendar's next few events;
                                 doesn't mark anything as seen
+    python digest.py --force    normal run even if one already ran today
 """
 
 import sys
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from emailer import format_html, format_text, send_email, subject_line
@@ -23,12 +24,31 @@ from rank import rank_events
 from seen_store import find_new, has_source, load_seen, mark_seen, save_seen
 
 PREVIEW_FILE = Path(__file__).parent / "digest_preview.html"
+LAST_RUN_FILE = Path(__file__).parent / "last_run.txt"
 TEST_SAMPLE = 8  # upcoming events per calendar in a --test email
+
+
+def today_eastern():
+    """Today's date in New Haven (EST offset; close enough for a once-a-day check)."""
+    return (datetime.now(timezone.utc) - timedelta(hours=5)).date().isoformat()
+
+
+def already_ran_today():
+    return LAST_RUN_FILE.exists() and LAST_RUN_FILE.read_text().strip() == today_eastern()
+
+
+def record_run():
+    LAST_RUN_FILE.write_text(today_eastern() + "\n")
 
 
 def main():
     preview = "--preview" in sys.argv
     test = "--test" in sys.argv
+    if not (preview or test) and already_ran_today() and "--force" not in sys.argv:
+        # The workflow has backup triggers in case GitHub delays or skips one;
+        # only the first run each day sends anything.
+        print("Already ran today. Nothing to do (use --force to run anyway).")
+        return
     sources = {s["key"]: s for s in load_sources()}
     seen = load_seen()
 
@@ -58,6 +78,7 @@ def main():
         print(f"No new events (checked {len(all_events)}). No email sent.")
         if not preview:
             save_seen(mark_seen(all_events, seen))
+            record_run()
         return
 
     # Step 4: rank by interest. Highest score first, soonest first among ties.
@@ -88,6 +109,7 @@ def main():
         print("No email sent.")
         if not preview:
             save_seen(mark_seen(all_events, seen))
+            record_run()
         return
 
     text_body = format_text(new_events, ranked, len(all_events), notes, skipped)
@@ -109,6 +131,7 @@ def main():
     # doesn't mark events as "seen" before you've been told about them.
     if not test:
         save_seen(mark_seen(all_events, seen))
+        record_run()
 
 
 if __name__ == "__main__":
