@@ -13,6 +13,7 @@ Run with:
     python digest.py --force    normal run even if one already ran today
 """
 
+import os
 import sys
 import webbrowser
 from datetime import datetime, timedelta, timezone
@@ -28,9 +29,23 @@ LAST_RUN_FILE = Path(__file__).parent / "last_run.txt"
 TEST_SAMPLE = 8  # upcoming events per calendar in a --test email
 
 
+SEND_HOURS = (6, 13)  # scheduled runs only send between 6am and 1pm Eastern
+
+
+def now_eastern():
+    """Current time in New Haven (EST offset; close enough for these checks)."""
+    return datetime.now(timezone.utc) - timedelta(hours=5)
+
+
 def today_eastern():
-    """Today's date in New Haven (EST offset; close enough for a once-a-day check)."""
-    return (datetime.now(timezone.utc) - timedelta(hours=5)).date().isoformat()
+    return now_eastern().date().isoformat()
+
+
+def too_late_scheduled_run():
+    """GitHub sometimes starts scheduled runs many hours late. Don't email at 1am."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return False  # manual and externally triggered runs always go ahead
+    return not (SEND_HOURS[0] <= now_eastern().hour < SEND_HOURS[1])
 
 
 def already_ran_today():
@@ -48,6 +63,10 @@ def main():
         # The workflow has backup triggers in case GitHub delays or skips one;
         # only the first run each day sends anything.
         print("Already ran today. Nothing to do (use --force to run anyway).")
+        return
+    if not (preview or test) and too_late_scheduled_run():
+        print(f"Scheduled run started at {now_eastern():%H:%M} Eastern, outside the "
+              f"{SEND_HOURS[0]}am-{SEND_HOURS[1] - 12}pm window. Skipping; the next run will catch up.")
         return
     sources = {s["key"]: s for s in load_sources()}
     seen = load_seen()
