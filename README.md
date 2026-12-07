@@ -2,7 +2,8 @@
 
 A daily email of **new** events from the Yale SOM and YaleConnect calendars, ranked by
 how well they match your interests. Each event comes with a one-sentence summary, why
-it scored the way it did, whether food is provided, and an RSVP link.
+it scored the way it did, whether food is provided, and an RSVP link. Top picks get a
+reminder a few days before they happen, so you don't forget to RSVP.
 
 It runs on GitHub Actions every morning, so your computer doesn't need to be on.
 A free scheduler (cron-job.org) makes sure it arrives on time.
@@ -99,13 +100,13 @@ profile or secrets.
    in your repo's **Actions** tab. (401/403 = token or header problem; 404 = wrong URL.)
 7. Under **Notifications**, turn on emails for failed runs so you'll know if the token expires.
 
-You only ever get one digest a day. GitHub's own schedule stays on as a backup, but if a
-run already went out that day, later runs skip. Late GitHub runs (outside 6am–1pm Eastern) also skip
-instead of emailing you at 1am.
+You only ever get one digest a day. GitHub's own schedule stays on as a backup (9:15am Eastern),
+but if the digest already went out that day it does nothing. If GitHub starts it very late
+(outside 6am–1pm Eastern) it also skips, rather than emailing you at 1am.
 
 ### 8. Done
-From now on you'll get your digest every morning. (Skipped step 7? It still comes, usually
-between 7:30 and 11:15am Eastern, but on a bad day GitHub may skip it.)
+From now on you'll get your digest every morning. (Skipped step 7? GitHub's schedule aims for
+9:15am Eastern, but it's often hours late, and very late runs skip until the next day.)
 
 **Your first real run:** the Yale SOM calendar sends every event currently listed, once, ranked,
 so expect one long email. YaleConnect quietly records what's already there (it has 1,000+ events)
@@ -119,7 +120,7 @@ and only emails events posted after that. You can change this in `config.toml`.
 |---|---|
 | Change what ranks high or low | `profile.md` |
 | Turn a calendar on or off, or change first-run behavior | `config.toml` |
-| Change the time it runs | your job's schedule on cron-job.org (or, without it, the `cron` lines in `.github/workflows/digest.yml`, in UTC) |
+| Change the time it runs | your job's schedule on cron-job.org (the backup is the `cron` line in `.github/workflows/digest.yml`, in UTC) |
 | Run it right now | **Actions → Daily event digest → Run workflow** |
 
 **Not at SOM?** Set `enabled = false` for the Yale SOM calendar in `config.toml`. Any other
@@ -130,7 +131,7 @@ CampusGroups calendar with a public `/rss_events` feed can be added the same way
 | File | What it does |
 |---|---|
 | `fetch_events.py` | Downloads each calendar's public RSS feed and turns it into a list of events |
-| `seen_store.py` | Remembers which events you've already been sent (`seen_events.json`, saved back to your repo after each run) |
+| `seen_store.py` | Remembers which events you've already been sent, and their scores for reminders (`seen_events.json`, saved back to your repo after each run) |
 | `rank.py` | Sends new events to Claude with your profile; gets back a score, summary and reason for each |
 | `emailer.py` | Formats the email and sends it through Gmail |
 | `digest.py` | Runs all of the above in order |

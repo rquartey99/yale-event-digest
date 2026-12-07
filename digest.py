@@ -16,58 +16,84 @@ Run with:
 import os
 import sys
 import webbrowser
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from emailer import format_html, format_text, send_email, subject_line
 from fetch_events import fetch_feed, load_sources, parse_events
 from rank import rank_events
-from seen_store import find_new, has_source, load_seen, mark_seen, save_seen
+from seen_store import find_new, has_source, load_seen, mark_seen, remember_scores, save_seen
 
 PREVIEW_FILE = Path(__file__).parent / "digest_preview.html"
 LAST_RUN_FILE = Path(__file__).parent / "last_run.txt"
-TEST_SAMPLE = 8  # upcoming events per calendar in a --test email
+TEST_SAMPLE = 8         # upcoming events per calendar in a --test email
+EASTERN = ZoneInfo("America/New_York")
+SEND_HOURS = (6, 13)    # GitHub's scheduled runs only send between 6am and 1pm Eastern
+COMING_UP_SCORE = 8     # past top picks get a reminder...
+COMING_UP_DAYS = 3      # ...when they're today, tomorrow or the day after
 
 
-SEND_HOURS = (6, 13)  # scheduled runs only send between 6am and 1pm Eastern
-
+# ---------- once a day, at a sensible hour ----------
 
 def now_eastern():
-    """Current time in New Haven (EST offset; close enough for these checks)."""
-    return datetime.now(timezone.utc) - timedelta(hours=5)
-
-
-def today_eastern():
-    return now_eastern().date().isoformat()
-
-
-def too_late_scheduled_run():
-    """GitHub sometimes starts scheduled runs many hours late. Don't email at 1am."""
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
-        return False  # manual and externally triggered runs always go ahead
-    return not (SEND_HOURS[0] <= now_eastern().hour < SEND_HOURS[1])
+    """Current New Haven time, without a time zone attached (event times don't have one)."""
+    return datetime.now(EASTERN).replace(tzinfo=None)
 
 
 def already_ran_today():
-    return LAST_RUN_FILE.exists() and LAST_RUN_FILE.read_text().strip() == today_eastern()
+    today = now_eastern().date().isoformat()
+    return LAST_RUN_FILE.exists() and LAST_RUN_FILE.read_text().strip() == today
 
 
 def record_run():
-    LAST_RUN_FILE.write_text(today_eastern() + "\n")
+    LAST_RUN_FILE.write_text(now_eastern().date().isoformat() + "\n")
 
+
+def late_scheduled_run():
+    """GitHub sometimes starts scheduled runs many hours late. Don't email at 1am.
+    Runs started by cron-job.org or by hand always go ahead."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return False
+    return not (SEND_HOURS[0] <= now_eastern().hour < SEND_HOURS[1])
+
+
+# ---------- coming-up reminders ----------
+
+def happening_soon(e, now):
+    """True if the event hasn't started yet and is within the next COMING_UP_DAYS days.
+    All-day events (listed at midnight) count for their whole day."""
+    last_day = now.date() + timedelta(days=COMING_UP_DAYS - 1)
+    all_day = e["start"].hour == 0 and e["start"].minute == 0
+    return (now.date() <= e["start"].date() <= last_day) and (all_day or e["start"] >= now)
+
+
+def coming_up(all_events, seen, exclude_ids):
+    """Top picks from earlier digests that are happening soon. Details come from
+    today's calendar, so time changes show up and cancelled events drop out."""
+    now = now_eastern()
+    soon = []
+    for e in all_events:
+        score = seen.get(e["id"], {}).get("score", 0)
+        if score >= COMING_UP_SCORE and e["id"] not in exclude_ids and happening_soon(e, now):
+            soon.append({**e, "score": score})
+    return sorted(soon, key=lambda e: e["start"])
+
+
+# ---------- main ----------
 
 def main():
     preview = "--preview" in sys.argv
     test = "--test" in sys.argv
-    if not (preview or test) and already_ran_today() and "--force" not in sys.argv:
-        # The workflow has backup triggers in case GitHub delays or skips one;
-        # only the first run each day sends anything.
+    normal = not (preview or test)
+    if normal and already_ran_today() and "--force" not in sys.argv:
         print("Already ran today. Nothing to do (use --force to run anyway).")
         return
-    if not (preview or test) and too_late_scheduled_run():
-        print(f"Scheduled run started at {now_eastern():%H:%M} Eastern, outside the "
-              f"{SEND_HOURS[0]}am-{SEND_HOURS[1] - 12}pm window. Skipping; the next run will catch up.")
+    if normal and late_scheduled_run():
+        print(f"Scheduled run started at {now_eastern():%H:%M} Eastern, outside "
+              f"{SEND_HOURS[0]}am-{SEND_HOURS[1] - 12}pm. Skipping; the next run will catch up.")
         return
+
     sources = {s["key"]: s for s in load_sources()}
     seen = load_seen()
 
@@ -85,7 +111,7 @@ def main():
 
         if test:
             # Sample: this calendar's next few upcoming events
-            upcoming = sorted((e for e in events if e["start"] >= datetime.now()), key=lambda e: e["start"])
+            upcoming = sorted((e for e in events if e["start"] >= now_eastern()), key=lambda e: e["start"])
             new_events.extend(upcoming[:TEST_SAMPLE])
         elif not has_source(seen, source["key"]) and source.get("first_run") == "silent":
             # First time seeing this calendar: record what's there without emailing it
@@ -93,23 +119,22 @@ def main():
         else:
             new_events.extend(find_new(events, seen))
 
-    if not new_events:
-        print(f"No new events (checked {len(all_events)}). No email sent.")
-        if not preview:
-            save_seen(mark_seen(all_events, seen))
+    def finish():
+        """Remember what was seen (and the scores of what was shown) for next time."""
+        if normal:
+            save_seen(remember_scores(new_events if ranked else [], mark_seen(all_events, seen)))
             record_run()
-        return
 
     # Step 4: rank by interest. Highest score first, soonest first among ties.
     # If ranking fails, fall back to date order.
-    try:
-        rank_events(new_events)
-        ranked = True
-    except Exception as err:
-        print(f"(Ranking unavailable: {err}. Showing events by date instead.)\n")
-        ranked = False
+    ranked, skipped = False, []
+    if new_events:
+        try:
+            rank_events(new_events)
+            ranked = True
+        except Exception as err:
+            print(f"(Ranking unavailable: {err}. Showing events by date instead.)\n")
 
-    skipped = []
     if ranked:
         # Leave out events meant for other audiences, on calendars that allow it.
         # They're still listed (titles only) at the bottom of the email.
@@ -121,19 +146,24 @@ def main():
     else:
         new_events.sort(key=lambda e: e["start"])
 
-    if not new_events:
-        # Don't send an email that's only a list of left-out events
-        print(f"Only left-out events today ({len(skipped)}): "
-              + "; ".join(e["title"] for e in skipped) if skipped else "Nothing to send.")
-        print("No email sent.")
-        if not preview:
-            save_seen(mark_seen(all_events, seen))
-            record_run()
+    if test:
+        # Nothing has been remembered in a test, so preview reminders using today's sample
+        now = now_eastern()
+        soon = sorted((e for e in new_events if ranked and e["score"] >= COMING_UP_SCORE
+                       and happening_soon(e, now)), key=lambda e: e["start"])
+    else:
+        soon = coming_up(all_events, seen, {e["id"] for e in new_events + skipped})
+
+    if not new_events and not soon:
+        # Don't send an email that's empty or only a list of left-out events
+        print(f"No new events and nothing coming up (checked {len(all_events)}, "
+              f"{len(skipped)} left out). No email sent.")
+        finish()
         return
 
-    text_body = format_text(new_events, ranked, len(all_events), notes, skipped)
-    html_body = format_html(new_events, ranked, len(all_events), notes, skipped)
-    subject = subject_line(new_events, ranked)
+    text_body = format_text(new_events, ranked, len(all_events), notes, skipped, soon)
+    html_body = format_html(new_events, ranked, len(all_events), notes, skipped, soon)
+    subject = subject_line(new_events, ranked, soon)
     print(text_body)
 
     # Step 5: deliver
@@ -148,9 +178,7 @@ def main():
 
     # Only save after the email went out, so a failed send
     # doesn't mark events as "seen" before you've been told about them.
-    if not test:
-        save_seen(mark_seen(all_events, seen))
-        record_run()
+    finish()
 
 
 if __name__ == "__main__":

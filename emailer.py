@@ -1,7 +1,8 @@
 """Step 5: Format the digest and send it by email through Gmail.
 
 The HTML email is laid out as an agenda:
-    Don't miss     top picks (score 8+) at a glance
+    Coming up      earlier top picks happening in the next 3 days (a reminder)
+    Don't miss     new top picks (score 8+) at a glance
     Day by day     events scoring 5+, grouped by date, with times down the side
     Everything else  lower scores (1-4), one line each with a short blurb
     Left out       events meant for other audiences (titles only)
@@ -28,6 +29,7 @@ FONT = "font-family:Segoe UI,Helvetica,Arial,sans-serif;"
 NAVY = "#00356b"
 GREEN = "#1b7f3b"
 GRAY = "#8a8a8a"
+AMBER = "#a85d00"
 
 esc = html.escape
 
@@ -96,9 +98,16 @@ def _section_title(name, count=None):
 
 # ---------- plain text (terminal + email fallback) ----------
 
-def format_text(events, ranked, total, notes=(), skipped=()):
+def format_text(events, ranked, total, notes=(), skipped=(), upcoming=()):
     """Plain-text digest, used for the terminal and as the email fallback."""
-    lines = [f"{len(events)} new event(s) out of {total}:", ""]
+    lines = []
+    if upcoming:
+        lines.append("Coming up (top picks from earlier digests):")
+        for e in upcoming:
+            lines.append(f"  - {_nice_day(e)} {_nice_time(e)}: {e['title']} @ {_short_location(e)}")
+            lines.append(f"    {e['link']}")
+        lines.append("")
+    lines += [f"{len(events)} new event(s) out of {total}:" if events else "No new events today.", ""]
     for e in events:
         score = f"[{e['score']}/10] " if ranked else ""
         lines.append(f"- {score}{e['title']}")
@@ -131,6 +140,20 @@ def _dont_miss_box(top):
         for e in sorted(top, key=lambda e: e["start"]))
     return (f'<div style="background:#f3f7fb;border-left:4px solid {GREEN};padding:10px 14px;margin-bottom:6px;">'
             f'<div style="font-weight:700;font-size:13px;margin-bottom:4px;color:{GREEN};">DON\'T MISS</div>'
+            f'<table cellpadding="0" cellspacing="0">{rows}</table></div>')
+
+
+def _coming_up_box(upcoming):
+    rows = "".join(
+        f'<tr><td style="padding:3px 10px 3px 0;color:#555;font-size:13px;white-space:nowrap;vertical-align:top;">'
+        f'{_nice_day(e)}, {_nice_time(e)}</td>'
+        f'<td style="padding:3px 0;font-size:13px;"><a href="{esc(e["link"])}" style="color:{NAVY};font-weight:600;'
+        f'text-decoration:none;">{esc(e["title"])}</a>'
+        f'<span style="color:#888;"> &middot; {esc(_short_location(e))}</span>{_food(e)}</td></tr>'
+        for e in upcoming)
+    return (f'<div style="background:#fdf6ec;border-left:4px solid {AMBER};padding:10px 14px;margin-bottom:10px;">'
+            f'<div style="font-weight:700;font-size:13px;margin-bottom:4px;color:{AMBER};">COMING UP '
+            f'<span style="font-weight:400;color:#8a6a40;">&middot; top picks from earlier digests</span></div>'
             f'<table cellpadding="0" cellspacing="0">{rows}</table></div>')
 
 
@@ -191,9 +214,12 @@ def _left_out(skipped):
             f'<ul style="margin:4px 0 0;padding-left:18px;">{items}</ul></div>')
 
 
-def format_html(events, ranked, total, notes=(), skipped=()):
+def format_html(events, ranked, total, notes=(), skipped=(), upcoming=()):
     """HTML version of the digest, laid out as an agenda."""
-    if ranked:
+    if not events:
+        top, agenda, rest = [], [], []
+        counts = "No new events today"
+    elif ranked:
         top = [e for e in events if e["score"] >= TOP_SCORE]
         agenda = [e for e in events if e["score"] >= AGENDA_SCORE]
         rest = [e for e in events if e["score"] < AGENDA_SCORE]
@@ -209,8 +235,10 @@ def format_html(events, ranked, total, notes=(), skipped=()):
         f'<div style="color:#666;font-size:13px;margin:2px 0 14px;">{date.today():%a, %b} {date.today().day}, '
         f'{date.today():%Y} &middot; {counts} &middot; {total} on the calendars</div>',
     ]
-    if not ranked:
+    if events and not ranked:
         body.append('<div style="color:#a33;font-size:13px;">Ranking was unavailable today; events are listed by date.</div>')
+    if upcoming:
+        body.append(_coming_up_box(upcoming))
     if top:
         body.append(_dont_miss_box(top))
     body.extend(_agenda(agenda, ranked))
@@ -226,11 +254,14 @@ def format_html(events, ranked, total, notes=(), skipped=()):
 
 # ---------- sending ----------
 
-def subject_line(events, ranked):
-    top = events[0]["title"] if events else ""
-    if len(top) > 60:
-        top = top[:57] + "..."
-    lead = f" | Top: {top}" if ranked and top else ""
+def _clip(title, n=60):
+    return title if len(title) <= n else title[:n - 3] + "..."
+
+
+def subject_line(events, ranked, upcoming=()):
+    if not events:
+        return f"Yale Events: no new events | Coming up: {_clip(upcoming[0]['title'])}"
+    lead = f" | Top: {_clip(events[0]['title'])}" if ranked else ""
     return f"Yale Events: {len(events)} new{lead}"
 
 

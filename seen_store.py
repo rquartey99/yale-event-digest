@@ -1,7 +1,8 @@
 """Step 3: Remember which events we've already reported, so each run only shows new ones.
 
 The "memory" is a small JSON file next to this script, keyed by "<calendar>:<eventId>":
-    { "som:2260682": {"title": "...", "first_seen": "2026-10-11"}, ... }
+    { "som:2260682": {"title": "...", "first_seen": "2026-10-11", "score": 9}, ... }
+("score" is only stored for events that were shown in a digest.)
 """
 
 import json
@@ -58,3 +59,11 @@ def mark_seen(events, seen):
 
     cutoff = (date.today() - timedelta(days=KEEP_DAYS)).isoformat()
     return {k: v for k, v in seen.items() if v["first_seen"] >= cutoff}
+
+
+def remember_scores(events, seen):
+    """Store each shown event's score, so top picks can get a reminder when they're coming up."""
+    for e in events:
+        if e["id"] in seen:
+            seen[e["id"]]["score"] = e["score"]
+    return seen

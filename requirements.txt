@@ -1,1 +1,2 @@
 anthropic
+tzdata  # time zone data; Windows doesn't include it

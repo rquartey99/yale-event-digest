@@ -2,13 +2,10 @@ name: Daily event digest
 
 on:
   schedule:
-    # GitHub schedules use UTC. 12:30 UTC = 7:30am Eastern in winter (EST),
-    # 8:30am in summer (EDT). GitHub can start scheduled runs hours late or skip
-    # them, so there are backups; digest.py only sends once per day (last_run.txt).
-    - cron: "30 12 * * *"
-    - cron: "15 13 * * *"
+    # Backup only. The main trigger is cron-job.org at 7:30am Eastern (see README),
+    # because GitHub can start scheduled runs hours late. 14:15 UTC = 9:15am EST /
+    # 10:15am EDT. If today's digest already went out, this run does nothing.
     - cron: "15 14 * * *"
-    - cron: "15 16 * * *"
   workflow_dispatch: # adds a "Run workflow" button for manual runs
     inputs:
       test_email:
