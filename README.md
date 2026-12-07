@@ -5,6 +5,7 @@ how well they match your interests. Each event comes with a one-sentence summary
 it scored the way it did, whether food is provided, and an RSVP link.
 
 It runs on GitHub Actions every morning, so your computer doesn't need to be on.
+A free scheduler (cron-job.org) makes sure it arrives on time.
 
 ```
 Fetch calendars → Keep only new events → Claude ranks them → Email
@@ -15,7 +16,7 @@ Anthropic API; expect a few cents a month (you prepay credit, $5 lasts a long ti
 
 ---
 
-## Setup (about 20 minutes)
+## Setup (about 30 minutes)
 
 You'll need: a GitHub account, a Gmail account to send from, and an Anthropic API key.
 
@@ -59,8 +60,52 @@ your own details, and click **Commit changes**. You can change this any time.
 3. In a minute or two you should get an email starting with **[TEST]**. If not, check your junk folder
    (and mark it "Not junk"), then click the run in the Actions tab to see what went wrong.
 
-### 7. Done
-From now on it runs every day at about 7:30am Eastern (8:30am during daylight saving time).
+### 7. Make it arrive on time (recommended, 10 minutes)
+The digest is already scheduled on GitHub, but GitHub treats scheduled runs as low priority
+and can start them **hours** late, sometimes not until the middle of the night. A free outside
+scheduler fixes this by starting the run at exactly the time you choose.
+
+**a. Create a GitHub token that can only start runs**
+1. Go to [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new).
+2. **Token name:** `cron trigger`. **Expiration:** 1 year.
+3. **Repository access:** *Only select repositories* → your copy of this repo.
+4. **Permissions → Repository permissions → Actions:** *Read and write*. Leave everything else alone.
+5. Click **Generate token** and copy it (starts with `github_pat_`).
+
+This token can only start and view workflow runs on your one repo. It can't read your code,
+profile or secrets.
+
+**b. Schedule it on cron-job.org**
+1. Make a free account at [cron-job.org](https://cron-job.org) and click **Create cronjob**.
+2. **Title:** anything (e.g. `Yale Event Digest 7:30am`).
+3. **URL** (put in your GitHub username and repo name):
+   ```
+   https://api.github.com/repos/YOUR-USERNAME/YOUR-REPO/actions/workflows/digest.yml/dispatches
+   ```
+4. **Schedule:** every day at 7:30 (or whenever you like), time zone **America/New_York**.
+   This handles daylight saving automatically.
+5. On the **Advanced** tab:
+   - **Request method:** `POST`
+   - **Headers:** click **Add header** three times and fill in:
+
+     | Key | Value |
+     |---|---|
+     | `Authorization` | `Bearer ` followed by your token (one space after `Bearer`) |
+     | `Accept` | `application/vnd.github+json` |
+     | `Content-Type` | `application/json` |
+
+   - **Request body:** `{"ref":"main","inputs":{"test_email":"false"}}`
+6. Save, then click **Test run**. A response of **204** means it worked; you'll see a new run
+   in your repo's **Actions** tab. (401/403 = token or header problem; 404 = wrong URL.)
+7. Under **Notifications**, turn on emails for failed runs so you'll know if the token expires.
+
+You only ever get one digest a day. GitHub's own schedule stays on as a backup, but if a
+run already went out that day, later runs skip. Late GitHub runs (outside 6am–1pm Eastern) also skip
+instead of emailing you at 1am.
+
+### 8. Done
+From now on you'll get your digest every morning. (Skipped step 7? It still comes, usually
+between 7:30 and 11:15am Eastern, but on a bad day GitHub may skip it.)
 
 **Your first real run:** the Yale SOM calendar sends every event currently listed, once, ranked,
 so expect one long email. YaleConnect quietly records what's already there (it has 1,000+ events)
@@ -74,7 +119,7 @@ and only emails events posted after that. You can change this in `config.toml`.
 |---|---|
 | Change what ranks high or low | `profile.md` |
 | Turn a calendar on or off, or change first-run behavior | `config.toml` |
-| Change the time it runs | the `cron` line in `.github/workflows/digest.yml` (times are UTC) |
+| Change the time it runs | your job's schedule on cron-job.org (or, without it, the `cron` lines in `.github/workflows/digest.yml`, in UTC) |
 | Run it right now | **Actions → Daily event digest → Run workflow** |
 
 **Not at SOM?** Set `enabled = false` for the Yale SOM calendar in `config.toml`. Any other
