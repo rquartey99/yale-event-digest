@@ -55,10 +55,19 @@ def mark_seen(events, seen):
     """Add events to `seen`, and drop entries older than KEEP_DAYS."""
     today = date.today().isoformat()
     for e in events:
-        seen.setdefault(e["id"], {"title": e["title"], "first_seen": today})
+        entry = seen.setdefault(e["id"], {"title": e["title"], "first_seen": today})
+        entry.setdefault("series", e["series"])
 
     cutoff = (date.today() - timedelta(days=KEEP_DAYS)).isoformat()
     return {k: v for k, v in seen.items() if v["first_seen"] >= cutoff}
+
+
+def known_series(seen, events):
+    """Series we've already reported: from the memory file, plus any series with
+    an already-seen event still on the calendar (covers entries saved before
+    series were recorded)."""
+    known = {v["series"] for v in seen.values() if "series" in v}
+    return known | {e["series"] for e in events if e["id"] in seen}
 
 
 def remember_scores(events, seen):

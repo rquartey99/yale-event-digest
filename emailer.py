@@ -85,6 +85,19 @@ def _calendar_badge(e):
             f'font-size:11px;font-weight:600;">{esc(_calendar_label(e))}</span>')
 
 
+def _repeats(e):
+    """'Repeats · 12 dates through Feb 22' for a recurring series, else ''."""
+    dates = [d for d in e.get("repeats", []) if d.year < 9999]
+    if len(dates) < 2:
+        return ""
+    return f"Repeats · {len(dates)} dates through {dates[-1]:%b} {dates[-1].day}"
+
+
+def _repeats_html(e):
+    r = _repeats(e)
+    return f' &nbsp;<span style="color:#7a5ea8;font-size:12px;">&#128257; {esc(r)}</span>' if r else ""
+
+
 def _food(e):
     return ' &nbsp;<span style="color:#2e7d32;font-size:12px;">&#127869; Food</span>' if e["food"] else ""
 
@@ -112,6 +125,8 @@ def format_text(events, ranked, total, notes=(), skipped=(), upcoming=()):
         score = f"[{e['score']}/10] " if ranked else ""
         lines.append(f"- {score}{e['title']}")
         lines.append(f"    {_calendar_label(e)} | {_nice_day(e)} {_nice_time(e)} | {e['group']} @ {_short_location(e)}")
+        if _repeats(e):
+            lines.append(f"    {_repeats(e)}")
         if _summary(e):
             lines.append(f"    {_summary(e)}")
         if ranked:
@@ -171,7 +186,7 @@ def _agenda_row(e, ranked):
         f'<div style="font-size:15px;font-weight:600;line-height:1.3;">{pill}'
         f'<a href="{esc(e["link"])}" style="color:{NAVY};text-decoration:none;">{esc(e["title"])}</a></div>'
         f'<div style="color:#666;font-size:12px;margin-top:3px;">{_calendar_badge(e)} &nbsp;'
-        f'{esc(e["group"])} &middot; {esc(_short_location(e))}{_food(e)}</div>'
+        f'{esc(e["group"])} &middot; {esc(_short_location(e))}{_food(e)}{_repeats_html(e)}</div>'
         f'{summary}{why}'
         f'</td></tr></table>')
 
@@ -199,7 +214,7 @@ def _everything_else(events):
             f'<div style="padding:6px 0;border-bottom:1px solid #f0f0f0;font-size:13px;">'
             f'{_score_pill(e["score"])} &nbsp;<a href="{esc(e["link"])}" style="color:#333;text-decoration:none;'
             f'font-weight:600;">{esc(e["title"])}</a>'
-            f' <span style="color:#888;">&middot; {_nice_day(e)} &middot; {esc(_calendar_label(e))}</span>{_food(e)}'
+            f' <span style="color:#888;">&middot; {_nice_day(e)} &middot; {esc(_calendar_label(e))}</span>{_food(e)}{_repeats_html(e)}'
             f'{blurb}</div>')
     return [_section_title("Everything else", len(events))] + rows
 

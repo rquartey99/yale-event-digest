@@ -46,6 +46,13 @@ def fetch_feed(url):
         return resp.read()
 
 
+def series_key(source_key, group, title):
+    """Events with the same calendar, host and title are one recurring series
+    (e.g. a club's weekly meeting posted for the whole semester)."""
+    norm = lambda s: " ".join(s.lower().split())
+    return f"{source_key}|{norm(group)}|{norm(title)}"
+
+
 def parse_events(xml_bytes, source):
     """Turn the XML into a list of plain dicts, one per event.
 
@@ -74,6 +81,7 @@ def parse_events(xml_bytes, source):
             "description_full": short_description(get("description"), limit=1000),
             "food": get("foodProvided") == "1",
             "start": parse_start(get("eventDate"), get("eventTime")),
+            "series": series_key(source["key"], get("group"), get("title")),
         })
     return events
 

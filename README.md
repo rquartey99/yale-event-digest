@@ -4,6 +4,8 @@ A daily email of **new** events from the Yale SOM and YaleConnect calendars, ran
 how well they match your interests. Each event comes with a one-sentence summary, why
 it scored the way it did, whether food is provided, and an RSVP link. Top picks get a
 reminder a few days before they happen, so you don't forget to RSVP.
+Recurring events (a club's weekly meeting posted for the whole semester) show up once,
+with a note of how many dates there are, instead of filling your inbox.
 
 It runs on GitHub Actions every morning, so your computer doesn't need to be on.
 A free scheduler (cron-job.org) makes sure it arrives on time.

@@ -23,7 +23,8 @@ from zoneinfo import ZoneInfo
 from emailer import format_html, format_text, send_email, subject_line
 from fetch_events import fetch_feed, load_sources, parse_events
 from rank import rank_events
-from seen_store import find_new, has_source, load_seen, mark_seen, remember_scores, save_seen
+from seen_store import (find_new, has_source, known_series, load_seen, mark_seen,
+                        remember_scores, save_seen)
 
 PREVIEW_FILE = Path(__file__).parent / "digest_preview.html"
 LAST_RUN_FILE = Path(__file__).parent / "last_run.txt"
@@ -80,6 +81,32 @@ def coming_up(all_events, seen, exclude_ids):
     return sorted(soon, key=lambda e: e["start"])
 
 
+# ---------- recurring series ----------
+
+def collapse_series(events):
+    """One entry per series: its soonest date, with every date in e["repeats"]."""
+    by_series = {}
+    for e in sorted(events, key=lambda e: e["start"]):
+        by_series.setdefault(e["series"], []).append(e)
+    collapsed = []
+    for dates in by_series.values():
+        first = dates[0]
+        first["repeats"] = [d["start"] for d in dates]
+        collapsed.append(first)
+    return collapsed
+
+
+def more_dates_note(extra):
+    """'More dates for series you've already seen: Garage Hours (+3), ...'"""
+    counts = {}
+    for e in extra:
+        counts.setdefault(e["series"], [e["title"], 0])[1] += 1
+    items = sorted(counts.values(), key=lambda x: -x[1])
+    shown = ", ".join(f"{t} (+{n})" for t, n in items[:8])
+    more = f", and {len(items) - 8} more" if len(items) > 8 else ""
+    return f"Left out {len(extra)} new date(s) for series you've already seen: {shown}{more}."
+
+
 # ---------- main ----------
 
 def main():
@@ -124,6 +151,16 @@ def main():
         if normal:
             save_seen(remember_scores(new_events if ranked else [], mark_seen(all_events, seen)))
             record_run()
+
+    # Recurring series: new dates for a series you've already been shown are left out;
+    # a brand-new series is shown once, on its next date, with its other dates listed.
+    if not test:
+        known = known_series(seen, all_events)
+        extra = [e for e in new_events if e["series"] in known]
+        if extra:
+            notes.append(more_dates_note(extra))
+            new_events = [e for e in new_events if e["series"] not in known]
+    new_events = collapse_series(new_events)
 
     # Step 4: rank by interest. Highest score first, soonest first among ties.
     # If ranking fails, fall back to date order.
